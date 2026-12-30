@@ -37,6 +37,7 @@ class WorkflowExecutor:
         uploaded_file_name: Optional[str],
         case_parameter_content: dict[str, str],
         force_overwrite: bool = False,
+        case_folder_name: Optional[str] = None,
     ) -> CaseCreationResult:
         """
         執行建立 Case 的所有檔案操作。
@@ -45,7 +46,7 @@ class WorkflowExecutor:
             case_name: 使用者填的名稱（例如 CASE_002），會變成資料夾名和 .sim 檔名
             simulation_type: 1/2/3，決定去 Straight/Yaw/Cornering 哪個資料夾
             server_name: 選的 server，用來查 nfs_path
-            uploaded_file_path: 上傳的 TH1X_XXX.x_t 的暫存位置（可能 None，如果沒上傳）
+            uploaded_file_path: 上傳的 CASE_XXX.x_t 的暫存位置（可能 None，如果沒上傳）
             uploaded_file_name: 上傳檔案的原始檔名
             case_parameter_content: 使用者填好（或用預設值）的 case_parameter 內容
             force_overwrite: 如果資料夾已存在且佇列允許覆蓋，是否強制覆蓋
@@ -85,8 +86,14 @@ class WorkflowExecutor:
 
             template_folder_name = app.get("template_folder_name", "")
             host_template_folder = host_nfs_root / sim_type_folder / template_folder_name
-            host_case_folder = host_nfs_root / sim_type_folder / case_name
-            target_case_folder = target_nfs_root / sim_type_folder / case_name
+            # case_folder_name（例如 Aeromap）只改 case 存放位置；模板與邊界設定仍依 simulation_type
+            case_parent = case_folder_name or sim_type_folder
+            # 該資料夾若有自己的模板（Aeromap 有），就用它；否則沿用類型資料夾的模板
+            own_template = host_nfs_root / case_parent / template_folder_name
+            if case_folder_name and own_template.exists():
+                host_template_folder = own_template
+            host_case_folder = host_nfs_root / case_parent / case_name
+            target_case_folder = target_nfs_root / case_parent / case_name
 
             # 2. 檢查 template 存在（一定用 host 視角看，因為複製動作是 host 在做）
             if not host_template_folder.exists():

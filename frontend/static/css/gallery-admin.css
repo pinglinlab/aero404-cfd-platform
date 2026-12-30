@@ -1,0 +1,6 @@
+.wallpaper-item{position:relative;flex:0 0 170px}
+.wallpaper-item>.wallpaper-card{width:100%}
+.wallpaper-delete{position:absolute;top:6px;right:6px;width:26px;height:26px;padding:0;border-radius:999px;
+  background:#000000a0;color:#fff;border:1px solid #ffffff60;cursor:pointer;font-size:13px;line-height:1;opacity:0;transition:opacity .15s}
+.wallpaper-item:hover .wallpaper-delete,.wallpaper-delete:focus-visible{opacity:1}
+@media(hover:none){.wallpaper-delete{opacity:1}}

@@ -94,7 +94,7 @@ def test_1_normal_case_creation():
     wf = WorkflowExecutor()
 
     # 建立假的上傳檔案
-    uploaded = Path(tempfile.gettempdir()) / "aero404_upload_TH11_999.x_t"
+    uploaded = Path(tempfile.gettempdir()) / "aero404_upload_CASE_999.x_t"
     uploaded.write_text("FAKE_PARASOLID")
 
     result = wf.prepare_case(
@@ -102,7 +102,7 @@ def test_1_normal_case_creation():
         simulation_type=1,
         server_name="ServerA",
         uploaded_file_path=uploaded,
-        uploaded_file_name="TH11_999.x_t",
+        uploaded_file_name="CASE_999.x_t",
         case_parameter_content={
             "simulation_type": "1",
             "free_stream_velocity": "30.0",
@@ -121,7 +121,7 @@ def test_1_normal_case_creation():
     assert not (case_folder / "template.sim").exists(), "原始 .sim 檔名應該不存在了"
     assert (case_folder / "body.x_t").exists(), "body.x_t 應該被複製過來"
     assert (case_folder / "unsprung.x_t").exists(), "unsprung.x_t 應該被複製過來"
-    assert (case_folder / "TH11_999.x_t").exists(), "上傳的檔案應該放進來了"
+    assert (case_folder / "CASE_999.x_t").exists(), "上傳的檔案應該放進來了"
     assert (case_folder / "batch_run.java").exists(), "macro 應該被複製過來"
 
     # 驗證 case_parameter.dat 的內容
@@ -227,14 +227,14 @@ def test_4_filename_validation():
 
     wf = WorkflowExecutor()
 
-    assert wf.validate_uploaded_filename("TH11_999.x_t"), "TH11_999.x_t 應該合法"
+    assert wf.validate_uploaded_filename("CASE_999.x_t"), "CASE_999.x_t 應該合法"
     assert wf.validate_uploaded_filename("CASE_001.x_t"), "CASE_001.x_t 應該合法"
-    assert wf.validate_uploaded_filename("TH13_500.x_t"), "TH13_500.x_t 應該合法"
-    assert not wf.validate_uploaded_filename("body.x_t"), "body.x_t 不符合 TH1X 格式"
+    assert wf.validate_uploaded_filename("CASE_500.x_t"), "CASE_500.x_t 應該合法"
+    assert not wf.validate_uploaded_filename("body.x_t"), "body.x_t 不符合 CASE_數字 格式"
     assert not wf.validate_uploaded_filename("random.stl"), "random.stl 不符合"
-    assert not wf.validate_uploaded_filename("TH14_001.x_t"), "TH14 不在 [123] 範圍內"
+    assert not wf.validate_uploaded_filename("OTHER_001.x_t"), "OTHER_001 不符合 CASE_數字 格式"
 
-    print("  ✅ TH11/12/13 合法，其他被拒")
+    print("  ✅ CASE_數字.x_t 合法，其他被拒")
 
 
 def test_5_simulation_type_determines_folder():

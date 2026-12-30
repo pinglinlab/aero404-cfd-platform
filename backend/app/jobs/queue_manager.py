@@ -24,6 +24,8 @@ Job Queue 管理器：核心排程邏輯 + 持久化。
 """
 
 import json
+import logging
+import math
 import threading
 from pathlib import Path
 from typing import Optional
@@ -44,6 +46,7 @@ class JobQueueManager:
         self._auto_failed: dict[str, str] = {}   # LOGKILL_PATCH: job_id -> reason, kill sent, waiting for exit
         self._load()
         self._recover_on_startup()
+        self._apply_divergence_rule_to_history()
 
     # ---------------------------------------------------------------- 持久化
 
@@ -61,15 +64,80 @@ class JobQueueManager:
             json.dump([j.to_dict() for j in self._jobs.values()], f, ensure_ascii=False, indent=2)
 
     def _recover_on_startup(self) -> None:
-        """重啟後，檢查所有標記 SOLVING 的 job，pid 還活著才繼續信任它。"""
+        """重啟後，檢查所有標記 SOLVING 的 job，pid 還活著才繼續信任它。
+
+        RealRunner 的工作（尤其在其他電腦上跑的）不在這裡判定結果：服務重啟並不
+        會中斷它們，且啟動當下 SSH 可能暫時連不上。這類工作維持 SOLVING，交給
+        poll() 依 exit code 檔、log 規則與可靠的存活檢查決定 DONE / FAILED。
+        """
+        log = logging.getLogger("uvicorn.error")
         changed = False
         for job in self._jobs.values():
             if job.status == JobStatus.SOLVING:
+                if job.pid is not None and getattr(self.runner, "defer_on_unknown_exit", False):
+                    log.info("Re-adopting running job %s (%s on %s, pid %s)",
+                             job.id, job.case_name, job.server_name, job.pid)
+                    continue
                 if job.pid is None or not self._runner_is_alive(job):
                     job.status = JobStatus.FAILED
                     job.error_message = "Process no longer existed after service restart"
                     changed = True
         if changed:
+            self._save()
+
+    # ---------------------------------------------------------------- 發散判定
+    DIVERGENCE_LIMIT = 1e5  # |mean_Cla| above this (CLA < -1e5 or > 1e5), or NaN, means the solution diverged
+
+    def _result_path(self, job: Job) -> Optional[Path]:
+        """Result.dat as seen from this host (work_dir is in the target server's NFS view)."""
+        if not job.work_dir:
+            return None
+        try:
+            server = self._server_config(job.server_name)
+            rel = Path(job.work_dir).relative_to(Path(server["nfs_path"]))
+            return Path(settings.get_host_nfs_root()) / rel / "Result.dat"
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    def _divergence_reason(self, job: Job) -> Optional[str]:
+        path = self._result_path(job)
+        if path is None or not path.is_file():
+            return None
+        try:
+            raw = settings.parse_key_value_file(path).get("mean_Cla")
+        except Exception:
+            return None
+        if raw is None:
+            return None
+        try:
+            value = float(str(raw).strip())
+        except ValueError:
+            return None
+        if math.isnan(value) or abs(value) > self.DIVERGENCE_LIMIT:
+            shown = "NaN" if math.isnan(value) else f"{value:.3g}"
+            return f"Diverged: mean_Cla = {shown}"
+        return None
+
+    def _apply_divergence_rule_to_history(self) -> None:
+        """Idempotent: re-check finished runs (latest record per case only; reruns overwrite Result.dat)."""
+        latest: dict[str, Job] = {}
+        for job in self._jobs.values():
+            if job.case_name not in latest or job.created_at > latest[job.case_name].created_at:
+                latest[job.case_name] = job
+        changed = 0
+        for job in latest.values():
+            if job.status not in (JobStatus.DONE, JobStatus.FAILED) or job.killed:
+                continue
+            if (job.error_message or "").startswith("Diverged:"):
+                continue
+            reason = self._divergence_reason(job)
+            if reason:
+                previous = job.error_message
+                job.status = JobStatus.FAILED
+                job.error_message = reason + (f" ({previous})" if previous else "")
+                changed += 1
+        if changed:
+            logging.getLogger("uvicorn.error").info("Divergence rule marked %d finished job(s) as FAILED", changed)
             self._save()
 
     # ---------------------------------------------------------------- 查詢
@@ -122,7 +190,8 @@ class JobQueueManager:
 
     def add_job(self, case_name: str, server_name: str, mode: CoreMode, added_by: str,
                 command_template: Optional[str] = None, work_dir: Optional[str] = None,
-                simulation_type: Optional[int] = None, note: Optional[str] = None) -> Job:
+                simulation_type: Optional[int] = None, note: Optional[str] = None,
+                folder: Optional[str] = None) -> Job:
         with self._lock:
             existing_waiting = [j for j in self._jobs.values() if j.server_name == server_name and j.status == JobStatus.WAITING]
             job = Job(
@@ -134,6 +203,7 @@ class JobQueueManager:
                 work_dir=work_dir,
                 simulation_type=simulation_type,
                 note=note,
+                folder=folder,
                 queue_position=len(existing_waiting),
             )
             self._jobs[job.id] = job
@@ -275,14 +345,20 @@ class JobQueueManager:
                     continue
 
                 return_code = self._runner_return_code(job)
+                if return_code is None and getattr(self.runner, "defer_on_unknown_exit", False):
+                    continue  # host unreachable: keep the job SOLVING and ask again next poll
                 job.finished_at = datetime.now().isoformat()
                 auto_reason = self._auto_failed.pop(job.id, None)
                 if auto_reason is None and not job.killed:
                     # service restarted meanwhile, or job finished between two polls: scan once more
                     auto_reason = self._check_log_failure(job)
+                diverged = None if job.killed else self._divergence_reason(job)
                 if auto_reason:
                     job.status = JobStatus.FAILED
                     job.error_message = auto_reason
+                elif diverged:
+                    job.status = JobStatus.FAILED
+                    job.error_message = diverged + (f" (Exit code: {return_code})" if return_code else "")
                 elif job.killed:
                     job.status = JobStatus.FAILED
                 elif return_code == 0:
@@ -323,6 +399,44 @@ class JobQueueManager:
                 job = self._jobs.get(job_id)
                 if job is not None and job.server_name == server_name and job.status == JobStatus.WAITING:
                     job.queue_position = position
+            self._save()
+
+    def move_job(self, job_id: str, server_name: str) -> None:
+        """Admin：把仍在 WAITING 的工作改派到另一台伺服器。
+
+        建立 case 時，command_template（STAR-CCM+ 安裝路徑）與 work_dir（NFS 掛載路徑）
+        都是用原伺服器的設定組出來的，所以要依新伺服器重組。case 檔案在共用 NFS 上，
+        不需要複製。整段在 _lock 內，排程器不可能同時把它派出去：若它已經開始跑，
+        這裡會看到不是 WAITING 而拒絕。
+        """
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise ValueError(f"Job {job_id} not found")
+            if job.status != JobStatus.WAITING:
+                raise ValueError(f"Job {job_id} is {job.status.value}, only WAITING jobs can be moved")
+            if server_name == job.server_name:
+                return
+            new = next((s for s in settings.get_enabled_servers() if s["name"] == server_name), None)
+            if new is None:
+                raise ValueError(f"Server '{server_name}' not found or disabled")
+            old = self._server_config(job.server_name)
+            if job.command_template:
+                old_star = str(old.get("starccm_path", "starccm+"))
+                if not job.command_template.startswith(old_star):
+                    raise ValueError("Cannot rebuild the command for the new server")
+                job.command_template = str(new.get("starccm_path", "starccm+")) + job.command_template[len(old_star):]
+            if job.work_dir:
+                old_nfs, new_nfs = Path(old["nfs_path"]), Path(new["nfs_path"])
+                try:
+                    rel = Path(job.work_dir).relative_to(old_nfs)
+                except ValueError:
+                    raise ValueError("Cannot rebuild the case folder path for the new server") from None
+                job.work_dir = str(new_nfs / rel)
+            job.queue_position = len([j for j in self._jobs.values()
+                                      if j.server_name == server_name and j.status == JobStatus.WAITING])
+            job.server_name = server_name
+            self._try_schedule(server_name)
             self._save()
 
     def remove_job(self, job_id: str) -> None:

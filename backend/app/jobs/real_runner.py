@@ -18,6 +18,10 @@ from ..config import settings
 
 class RealRunner(JobRunner):
     EXIT_FILE = ".aero404.exitcode"
+    # The queue must not finish or fail a job when this runner could not reach
+    # the host (get_return_code() returned None); it simply checks again later.
+    defer_on_unknown_exit = True
+    SSH_FAILED = 255
 
     def __init__(self, ssh_timeout: int = 15):
         self.ssh_timeout = ssh_timeout
@@ -47,6 +51,23 @@ class RealRunner(JobRunner):
             [*self._ssh_args(server), remote_command], capture_output=True, text=True,
             timeout=self.ssh_timeout, check=check,
         )
+
+    def _ssh_retry(self, server: dict, remote_command: str, attempts: int = 3):
+        """Run an SSH command; retry connection-level failures (exit 255 / timeout).
+
+        Returns the CompletedProcess, or None when the host stayed unreachable.
+        A reachable host answering "no" (any other exit code) is returned as is.
+        """
+        for attempt in range(attempts):
+            try:
+                result = self._ssh(server, remote_command)
+                if result.returncode != self.SSH_FAILED:
+                    return result
+            except (subprocess.SubprocessError, OSError):
+                pass
+            if attempt + 1 < attempts:
+                time.sleep(1.5 * (attempt + 1))
+        return None
 
     def _read_remote_file(self, server: dict, path) -> Optional[str]:
         """
@@ -129,12 +150,11 @@ class RealRunner(JobRunner):
                 return True
             except (ProcessLookupError, PermissionError, OSError):
                 return False
-        try:
-            result = self._ssh(server, f"kill -0 {int(pid)} 2>/dev/null")
-            return result.returncode == 0
-        except (subprocess.SubprocessError, OSError):
-            # A network failure is not proof that STAR-CCM+ exited.
-            return True
+        # Only an answered "no such process" proves that STAR-CCM+ exited. A
+        # network failure (exit 255 / timeout) is unknown, so keep trusting the job.
+        result = self._ssh_retry(
+            server, f"kill -0 {int(pid)} 2>/dev/null || kill -0 -- -{int(pid)} 2>/dev/null")
+        return True if result is None else result.returncode == 0
 
     def get_return_code(self, pid: int, server_name: Optional[str] = None,
                         work_dir: Optional[Path] = None) -> Optional[int]:
@@ -155,12 +175,15 @@ class RealRunner(JobRunner):
         # 一律透過 SSH cat 讀目標主機上的檔案。這個如果沒修，遠端 job 就算真的
         # 成功跑完，也會因為讀不到檔案、預設回傳 1，被永遠誤判成 FAILED。
         if work_dir:
-            content = self._read_remote_file(server, Path(work_dir) / self.EXIT_FILE)
-            if content is not None:
-                try:
-                    return int(content)
-                except ValueError:
-                    pass
+            path = shlex.quote(str(Path(work_dir) / self.EXIT_FILE))
+            result = self._ssh_retry(
+                server, f"if [ -f {path} ]; then cat {path}; else echo __MISSING__; fi")
+            if result is None:
+                return None  # host unreachable: exit status unknown, do not guess
+            try:
+                return int(result.stdout.strip())
+            except ValueError:
+                pass
         return 1
 
     # ---- LOGKILL_PATCH ----

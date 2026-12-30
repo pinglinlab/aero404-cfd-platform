@@ -1,16 +1,15 @@
 # Aero404 CFD Platform
 
-## v1.2 — Liquid Glass
+## v1.3
 
-This release packages the running server's application source, including its
-Liquid Glass interface and deployed performance improvements. It is not built
-from the local development prototype. See [release notes](docs/RELEASE_v1.2.md).
+Aeromap batches, restart-safe tracking, divergence detection and tighter permissions. See [release notes](docs/RELEASE_v1.3.md).
 
-- Smoke / Light / Dark appearance, optional glass and motion, shared wallpaper gallery.
-- Pinned navigation by default; unpinned navigation overlays content without resizing it.
-- Demand-driven refraction capture, idle rendering suspension and stale-capture protection.
-- Independent CSV selection per plot and improved selected-case contrast.
-- Runtime accounts, passwords, host configuration, logs and simulation data are excluded.
+- **Aeromap** — one form creates a whole pitch / roll / yaw / ride-height sweep; overlapping points are skipped or overwritten; a dedicated page plots the results.
+- **Divergence check** — a finished job whose `mean_Cla` is NaN or beyond ±1e5 is marked FAILED (`Diverged: ...`), including past runs.
+- **Restart-safe** — jobs running during a service restart are re-adopted; ones that finished meanwhile are classified from their exit code.
+- **Permissions** — users can kill, delete and overwrite their own cases; reassigning a waiting job and jumping the queue stay admin-only.
+- **Diff** — signed Cp difference between two cases' `y_direction` slices.
+- **Login** — rate limiting per account, real client IP behind nginx.
 
 **Language:** English · [繁體中文](README_zh.md)
 
@@ -19,7 +18,7 @@ A multi-user **STAR-CCM+ job queue and CFD result viewer** for the web. It queue
 - **Job Session** — add a case in the browser; the platform copies your template, writes the parameters, queues the job and starts `starccm+ -batch` when cores are free, across multiple servers
 - **Result viewer** — Case List (`Result.dat` table), Slices (PNG sequences), Plots (residual / force CSVs), 3D (STL)
 - **Administration** — three roles (admin / user / visitor), Kill, jump the queue, notes, login log, settings page (hot-reloaded YAML)
-- **Security** — passwords stored as salted PBKDF2-SHA256 hashes, login rate limiting (5 failures per IP per 5 minutes), HttpOnly + Secure session cookie
+- **Security** — passwords stored as salted PBKDF2-SHA256 hashes, login rate limiting (5 failures per account per 5 minutes), HttpOnly + Secure session cookie
 - **Log viewer** — one click opens a job's `workflow.log`, with paging (first / previous / next / last) and horizontal scrolling
 - **Automatic failure detection** — stop a job and mark it FAILED when its log contains a given text (default: detects a missing inlet boundary)
 - **Restart-safe** — restarting the web service does not kill running jobs; it re-adopts them afterwards
@@ -61,10 +60,13 @@ Browser ──HTTPS──> nginx (optional) ──> uvicorn / FastAPI (systemd)
 The examples use `/home/user/aero404_cfd_platform`; replace it with your own path and user.
 
 ```bash
-git clone https://github.com/rping0310/Aero404-CFD-Platform.git /home/user/aero404_cfd_platform
+git clone https://github.com/pinglinlab/aero404-cfd-platform.git /home/user/aero404_cfd_platform
 cd /home/user/aero404_cfd_platform
 bash deploy/install.sh          # creates the venv, installs packages, copies data.example/ to data/
 ```
+
+The Diff tab needs a small C engine, which is not shipped as a binary:
+`gcc -O2 -shared -fPIC -o image_diff/engine.so image_diff/engine.c -lm`
 
 1. Edit `data/servers.yaml` and `data/app_settings.yaml` (see "3. Paths and settings").
 2. Create the first admin account (see "5. Creating accounts"):
@@ -136,7 +138,8 @@ Then add the server to `data/servers.yaml`. The remote machine must also mount t
 |---|:-:|:-:|:-:|
 | Browse results, see the job list and logs | ✓ | ✓ | ✓ |
 | Add cases, edit notes | ✓ | ✓ | |
-| Kill, jump the queue, delete records, clear FAILED | ✓ | | |
+| Kill, delete or overwrite your own cases | ✓ | ✓ | |
+| Anyone's cases, reassign server, jump the queue, clear FAILED | ✓ | | |
 | Settings, login log | ✓ | | |
 
 ## 5. Creating accounts
@@ -207,7 +210,7 @@ Automated API tests use an HTTPS test-client URL without opening a public listen
 - The 📄 button on each Job Session row opens that case's `workflow.log` (1000 lines per page; ⏮ ◀ ▶ ⏭ to page; while you are on the last page, a SOLVING job refreshes every 3 seconds). The page size is `logLines` in `frontend/static/js/app.js` (the backend caps it at 2000).
 - While a job is SOLVING and its `workflow.log` contains a configured text, the platform kills the job and marks it FAILED with the reason shown on the row, so you do not waste hours of compute. The built-in rule detects `Named object "domain.inlet" does not exist in manager` (a CAD hole turns the inside into external flow, so no inlet exists).
   Define your own under `fail_log_rules` in `data/app_settings.yaml` (an example is included in the file; once the list exists it **replaces** the built-in default).
-- Other situations the platform marks FAILED: the process ended with a non-zero exit code, it failed to start, it no longer existed after a service restart, or an admin killed it. An `[ERROR]` merely printed by your macro is **not** treated as a failure — cover it with a rule as above.
+- Other situations the platform marks FAILED: `mean_Cla` is NaN or beyond ±1e5 (`Diverged: ...`, limit `DIVERGENCE_LIMIT` in `queue_manager.py`), the process ended with a non-zero exit code, it failed to start, it no longer existed after a service restart, or an admin killed it. An `[ERROR]` merely printed by your macro is **not** treated as a failure — cover it with a rule as above.
 
 ## 9. Updating and backups
 
@@ -227,7 +230,9 @@ cd backend
 python3 -m app.jobs.test_queue
 python3 -m app.jobs.test_workflow
 python3 -m unittest app.jobs.test_real_runner app.test_log_page
-python3 -m unittest app.test_api app.test_integration app.test_frontend_assets
+for m in app.test_api app.test_integration app.test_frontend_assets app.jobs.test_divergence_rule \
+         app.jobs.test_restart_ownership app.routers.test_aeromap app.routers.test_gallery_permissions \
+         app.routers.test_login_lockout; do python3 -m unittest $m; done   # one process per module
 ```
 
 Tests use a temporary copy of `data.example/` and a test account `admin` / `changeme`; they never touch your `data/`.
@@ -237,7 +242,7 @@ Tests use a temporary copy of `data.example/` and a test account `admin` / `chan
 | Symptom | Cause and fix |
 |---|---|
 | Correct password but cannot log in | Connecting over `http://`; the Secure cookie is dropped → see section 7 |
-| Login returns 429 | More than 5 failed attempts from the same IP within 5 minutes; wait and retry |
+| Login returns 429 | More than 5 failed attempts for the same account within 5 minutes; wait and retry |
 | New case is FAILED immediately with `Failed to start` | Passwordless SSH to the remote server does not work, or `starccm_path` / `nfs_path` is wrong; test with `ssh -o BatchMode=yes user@host true` on the platform host |
 | A remote job's log will not open | SSH to that server is down, or `nfs_path` does not match the real path |
 | FAILED `Exit code: 1` but the log shows no error | The process was killed from outside (reboot, NFS / disk failure); when the exit-code file cannot be read, `1` is shown too. Check `journalctl -k` and `dmesg` |
@@ -251,6 +256,7 @@ backend/app/        FastAPI: routers/, jobs/ (queue, runners, workflow), config/
 frontend/           templates/index.html, static/js/app.js (Alpine.js), static/vendor/ (Plotly, three.js)
 data.example/       example configuration (dummy values) → copy to data/
 deploy/             aero404.service, nginx.conf.example, install.sh
+image_diff/         PNG diff worker and C source for the Diff tab
 tools/add_user.py   account management
 docs/HANDOFF.md     early design document (historical, partly outdated; written in Chinese)
 ```

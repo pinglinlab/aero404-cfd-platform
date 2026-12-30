@@ -1,15 +1,15 @@
 # Aero404 CFD Platform
 
-## v1.2 — Liquid Glass
+## v1.3
 
-本版以正式伺服器的現行程式為來源，包含已部署的玻璃介面與效能改善，
-不是以本地原型覆蓋。詳細內容見[版本說明](docs/RELEASE_v1.2.md)。
+Aeromap 批次、重啟接手、發散判定與更細的權限。詳見[版本說明](docs/RELEASE_v1.3.md)。
 
-- Smoke／Light／Dark 外觀、玻璃與動態效果開關、共用桌布圖庫。
-- 工作列預設釘選；取消釘選後浮動覆蓋，不因展開／收合改變版面寬度。
-- 按需更新折射、閒置停畫、避免過期擷取與收合殘影。
-- 每張曲線圖獨立選擇 CSV，改善案例選取對比。
-- 不包含正式帳號、密碼、主機設定、登入紀錄或模擬資料。
+- **Aeromap**：一張表單建立整組 pitch／roll／yaw／ride height 工況；重疊點可略過或覆蓋；專用頁面繪製結果。
+- **發散判定**：結束的 job 若 `mean_Cla` 為 NaN 或超過 ±1e5，標示 FAILED（`Diverged: ...`），歷史紀錄一併套用。
+- **重啟接手**：服務重啟時仍在跑的 job 會被接回；期間已結束的依 exit code 判定。
+- **權限**：user 可 Kill、刪除、覆蓋自己的 case；改派伺服器與插隊仍僅限 admin。
+- **Diff**：兩個 case 的 `y_direction` 切面圖，計算帶正負號的 Cp 差。
+- **登入**：依帳號限流，nginx 後方取得真實 IP。
 
 **語言 / Language:** [English](README.md) · 繁體中文
 
@@ -19,7 +19,7 @@ Multi-user job queue for STAR-CCM+ (local or over SSH) with a built-in result vi
 - **Job Session**：網頁新增 case → 自動複製 template、寫入參數、排隊、依核心數啟動 `starccm+ -batch`，可多台伺服器
 - **結果瀏覽**：Case List（`Result.dat` 表格）、Slices（PNG 序列）、Plots（CSV 殘差／力係數）、3D（STL）
 - **管理**：三種角色（admin / user / visitor）、Kill、插隊、備註、登入記錄、設定頁（YAML 熱重載）
-- **安全**：密碼以 PBKDF2-SHA256 加鹽雜湊儲存、登入失敗限流（每 IP 5 分鐘內最多 5 次失敗）、HttpOnly + Secure cookie
+- **安全**：密碼以 PBKDF2-SHA256 加鹽雜湊儲存、登入失敗限流（每帳號 5 分鐘內最多 5 次失敗）、HttpOnly + Secure cookie
 - **Log 檢視**：每個 job 一鍵開啟 `workflow.log`，分頁（最前／上一頁／下一頁／最後），可左右捲動
 - **自動判定失敗**：log 出現指定文字就停止 job 並標示 FAILED（預設偵測「沒有 inlet 邊界」）
 - **重啟不中斷**：重啟網頁服務不會殺掉正在跑的 job，重啟後自動接手
@@ -61,10 +61,13 @@ Browser ──HTTPS──> nginx (可選) ──> uvicorn / FastAPI (systemd)
 以下以 `/home/user/aero404_cfd_platform` 為例，請換成你自己的路徑與使用者。
 
 ```bash
-git clone https://github.com/rping0310/Aero404-CFD-Platform.git /home/user/aero404_cfd_platform
+git clone https://github.com/pinglinlab/aero404-cfd-platform.git /home/user/aero404_cfd_platform
 cd /home/user/aero404_cfd_platform
 bash deploy/install.sh          # 建 venv、裝套件、由 data.example/ 複製出 data/
 ```
+
+Diff 頁需要一個小型 C 引擎（不附執行檔）：
+`gcc -O2 -shared -fPIC -o image_diff/engine.so image_diff/engine.c -lm`
 
 1. 編輯 `data/servers.yaml`、`data/app_settings.yaml`（見「3. 修改路徑與設定」）
 2. 建立第一個管理員帳號（見「5. 註冊帳號」）：
@@ -136,7 +139,8 @@ ssh -o BatchMode=yes userb@192.0.2.20 true  # 不可要求輸入密碼，成功�
 |---|:-:|:-:|:-:|
 | 瀏覽結果、看 job 列表與 log | ✓ | ✓ | ✓ |
 | 新增 case、編輯備註 | ✓ | ✓ | |
-| Kill、插隊、刪除記錄、清除 FAILED | ✓ | | |
+| Kill、刪除、覆蓋自己的 case | ✓ | ✓ | |
+| 他人的 case、改派伺服器、插隊、清除 FAILED | ✓ | | |
 | Settings、登入記錄 | ✓ | | |
 
 ## 5. 註冊帳號
@@ -206,7 +210,7 @@ sudo nginx -t && sudo systemctl reload nginx
 - Job Session 每列的 📄 按鈕會開啟該 case 的 `workflow.log`（1000 行一頁，⏮ ◀ ▶ ⏭ 翻頁；停在最後一頁時 SOLVING 的 job 每 3 秒自動更新）。每頁行數是 `frontend/static/js/app.js` 裡的 `logLines`（後端上限 2000）。
 - 若 job 還在 SOLVING，而 `workflow.log` 出現指定文字，平台會停掉該 job 並標示 FAILED，原因顯示在列上，避免白白算完。預設規則為偵測 `Named object "domain.inlet" does not exist in manager`（CAD 有洞，內流場沒有 inlet）。
   自訂請在 `data/app_settings.yaml` 加入 `fail_log_rules`（範例已附在檔案中；一旦加入就**取代**內建預設）。
-- 平台判定 FAILED 的其他情況：程序結束且 exit code 非 0、啟動失敗、服務重啟後找不到程序、管理員 Kill。macro 內部自己印出的 `[ERROR]` **不會**被判為失敗，請用上面的規則涵蓋。
+- 平台判定 FAILED 的其他情況：`mean_Cla` 為 NaN 或超過 ±1e5（`Diverged: ...`，門檻為 `queue_manager.py` 的 `DIVERGENCE_LIMIT`）、程序結束且 exit code 非 0、啟動失敗、服務重啟後找不到程序、管理員 Kill。macro 內部自己印出的 `[ERROR]` **不會**被判為失敗，請用上面的規則涵蓋。
 
 ## 9. 更新與備份
 
@@ -226,7 +230,9 @@ cd backend
 python3 -m app.jobs.test_queue
 python3 -m app.jobs.test_workflow
 python3 -m unittest app.jobs.test_real_runner app.test_log_page
-python3 -m unittest app.test_api app.test_integration app.test_frontend_assets
+for m in app.test_api app.test_integration app.test_frontend_assets app.jobs.test_divergence_rule \
+         app.jobs.test_restart_ownership app.routers.test_aeromap app.routers.test_gallery_permissions \
+         app.routers.test_login_lockout; do python3 -m unittest $m; done   # 每個模組各用一個程序
 ```
 
 測試使用 `data.example/` 的暫存副本與測試帳號 `admin` / `changeme`，不會碰你的 `data/`。
@@ -236,7 +242,7 @@ python3 -m unittest app.test_api app.test_integration app.test_frontend_assets
 | 現象 | 原因與處理 |
 |---|---|
 | 密碼正確卻登不進去 | 用 `http://` 連線，Secure cookie 被丟掉 → 見第 7 節 |
-| 登入回 429 | 同一 IP 5 分鐘內失敗超過 5 次，等待後再試 |
+| 登入回 429 | 同一帳號 5 分鐘內失敗超過 5 次，等待後再試 |
 | 新增 case 後立刻 FAILED，`Failed to start` | 遠端 SSH 無法免密碼登入，或 `starccm_path` / `nfs_path` 錯誤；先在主機上手動 `ssh -o BatchMode=yes user@host true` |
 | 遠端 job 的 log 打不開 | SSH 連不上該台，或 `nfs_path` 與實際路徑不符 |
 | FAILED `Exit code: 1` 但 log 沒有錯誤 | 程序被外力結束（機器重開、NFS／磁碟故障）時，exit code 檔讀不到也會顯示 1；檢查 `journalctl -k` 與 `dmesg` |
@@ -250,6 +256,7 @@ backend/app/        FastAPI：routers/、jobs/（佇列、runner、workflow）�
 frontend/           templates/index.html、static/js/app.js（Alpine.js）、static/vendor/（Plotly、three.js）
 data.example/       範例設定（假資料）→ 複製成 data/
 deploy/             aero404.service、nginx.conf.example、install.sh
+image_diff/         Diff 頁的 PNG worker 與 C 原始碼
 tools/add_user.py   帳號管理
 docs/HANDOFF.md     早期設計文件（歷史資料，部分內容已過時）
 ```

@@ -3,7 +3,9 @@ const platformCore = window.platform;
 window.platform = function () {
   const app = platformCore();
   const paths={jobs:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 11h18M8 3v4m8-4v4"/>',cases:'<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',slices:'<path d="m12 3 10 5-10 5L2 8l10-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',plots:'<path d="M4 3v17h17M7 15l4-5 4 2 5-7"/>','3d':'<path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 10 9-5M12 12 3 7m9 5v10"/>',settings:'<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',about:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/>',gallery:'<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/>'};
-  const order=['jobs','cases','slices','plots','3d','gallery','settings','about'];
+  app.tabs.push({id:'diff',label:'Diff'});
+  paths.diff='<path d="M12 3 3 20h18ZM9 16h6"/>';
+  const order=['jobs','cases','slices','diff','plots','3d','gallery','settings','about'];
   app.tabs.sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id));
   app.tabs.forEach(t=>{t.icon=`<svg viewBox="0 0 24 24" aria-hidden="true">${paths[t.id]||paths.about}</svg>`;});
   const originalInit = app.init;
@@ -51,15 +53,28 @@ window.platform = function () {
       try {this.applySharedGallery(await this.api('/api/gallery'));this.galleryError='';}
       catch(e){this.galleryError='Could not load shared backgrounds: '+e.message;}
     },
+    canEditGallery() { return this.user?.role==='admin' || this.user?.role==='user'; },
+    async deleteGlassPhoto(photo) {
+      if(this.user?.role!=='admin'||photo.id==='alpine')return;
+      if(!confirm(`Delete background "${photo.name}" for everyone?`))return;
+      try {
+        this.applySharedGallery(await this.api(`/api/gallery/photos/${encodeURIComponent(photo.id)}`,{method:'DELETE'}));
+        this.galleryError='';
+      }catch(e){this.galleryError='Could not delete photo: '+e.message;}
+    },
     async chooseGlassPhoto(id) {
-      if(this.user?.role!=='admin')return;
+      if(!this.canEditGallery())return;
       try {
         this.applySharedGallery(await this.api('/api/gallery/selection',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}));
         this.galleryError='';
       }catch(e){this.galleryError=e.message;}
     },
+    activeGlassPhoto() {
+      if (!this.user) return {url:'/static/img/alpine-lake.jpg'};
+      return this.glassPhotos.find(p=>p.id===this.glassPhoto)||this.glassPhotos[0];
+    },
     galleryBackground() {
-      const p=this.glassPhotos.find(p=>p.id===this.glassPhoto)||this.glassPhotos[0];
+      const p=this.activeGlassPhoto();
       return `url(${JSON.stringify(p.url)})`;
     },
     applyGlass() {
@@ -72,8 +87,7 @@ window.platform = function () {
       document.body.classList.toggle('dock-pinned',this.dockPinned);
       document.dispatchEvent(new Event('dock-preference-change'));
       document.getElementById('photo-wallpaper').style.backgroundImage=this.galleryBackground();
-      const photo=this.glassPhotos.find(p=>p.id===this.glassPhoto)||this.glassPhotos[0];
-      photoAccent(photo.url);
+      photoAccent(this.activeGlassPhoto().url);
       document.documentElement.style.setProperty('--photo-blur',`${Math.max(0,Math.min(24,Number(this.glassBlur)||0))}px`);
       document.documentElement.style.setProperty('--photo-strength',Math.max(.2,Math.min(1,Number(this.glassStrength)/100)));
       try { localStorage.setItem('aero404-platform-glass',JSON.stringify(Object.fromEntries(['glassMode','glassBlur','glassStrength','glassMotion','glassEnabled','dockPinned'].map(k=>[k,this[k]])))); } catch {}
@@ -81,7 +95,7 @@ window.platform = function () {
     cycleGlassMode() { const m=['smoke','light','dark'];this.glassMode=m[(m.indexOf(this.glassMode)+1)%3];this.applyGlass(); },
     async importGlassPhoto(event) {
       const file=event.target.files[0]; event.target.value=''; if (!file) return;
-      if(this.user?.role!=='admin'||this.glassUploadBusy)return;
+      if(!this.canEditGallery()||this.glassUploadBusy)return;
       if (!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>25*1024*1024) {this.flash('Choose a JPG, PNG or WebP photo smaller than 25 MB.');return;}
       this.glassUploadBusy=true;
       try {

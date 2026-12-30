@@ -1,0 +1,31 @@
+.am-toggle{display:flex;flex-direction:row;align-items:center;gap:.4rem;margin-left:auto;margin-right:.6rem;font-size:.9rem;white-space:nowrap}
+.am-toggle input{width:auto}
+.am-grid{display:grid;gap:4px}
+.am-row input,.am-others input{padding-top:6px;padding-bottom:6px}
+.am-note{margin:4px 0 0}
+.add-case-modal .am-actions{align-items:center;margin-top:8px}
+.am-overwrite{display:flex;flex-direction:row;align-items:center;gap:.4rem;margin-right:auto;font-size:.9rem}
+.am-overwrite input{width:auto}
+.am-table tr.am-skip td{opacity:.55}
+.am-head,.am-row{display:grid;grid-template-columns:minmax(150px,1.2fr) 90px 90px 72px minmax(120px,1.5fr);gap:8px;align-items:center}
+.am-head{font-size:.78rem;color:var(--text-muted);padding:0 2px}
+.am-row input{width:100%;min-width:0}
+.am-name small{color:var(--text-muted)}
+.am-values{font-size:.8rem;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-others{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:6px}
+.am-others label{display:flex;flex-direction:column;gap:3px}
+.am-preview{position:fixed;inset:0;z-index:3000;display:grid;place-items:center;background:#0b1620b0}
+.am-preview-card{width:min(900px,94vw);max-height:86vh;display:flex;flex-direction:column;gap:8px;padding:18px;border-radius:18px;
+  background:var(--panel,#2b2d33);border:1px solid #ffffff40;box-shadow:0 20px 60px #0008;color:var(--text)}
+.am-table{max-height:55vh;overflow:auto}
+.am-warning,.am-warning-inline{color:#ff6b6b;font-weight:700}
+.aeromap-page{display:flex;flex-direction:column;min-height:0}
+.aeromap-body{flex:1;min-height:0;display:flex;gap:14px;align-items:stretch}
+.aeromap-plot{flex:1;min-width:0;min-height:420px;border-radius:14px;overflow:hidden;background:#fff}
+.am-controls{flex:0 0 220px;display:flex;flex-direction:column;gap:10px;overflow:auto}
+.am-controls label{display:flex;flex-direction:column;gap:3px;font-size:.82rem}
+.am-controls select{width:100%;min-width:0}
+.am-controls .am-check{flex-direction:row;align-items:center}
+.am-controls .am-check input{width:auto}
+@media(max-width:900px){.aeromap-body{flex-direction:column}.am-controls{flex:0 0 auto;flex-direction:row;flex-wrap:wrap}.am-controls select{width:auto;min-width:120px}}
+@media(max-width:760px){.am-head,.am-row{grid-template-columns:1fr 1fr 1fr 60px}.am-values,.am-head span:last-child{display:none}.am-others{grid-template-columns:1fr 1fr}}

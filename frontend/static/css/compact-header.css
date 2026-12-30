@@ -1,0 +1,18 @@
+/* Compact header: the titlebar shows the current page name; page title rows are removed. */
+.titlebar{margin-bottom:12px}
+.titlebar .name{font-size:19px;font-weight:700;letter-spacing:-.4px}
+.workspace-content>section.page>.panel-title>h2{display:none}
+.workspace-content>section.page>.panel-title{justify-content:flex-end;min-height:0;margin-bottom:0}
+.workspace-content>section.page>.panel-title:empty{display:none}
+/* Wide screens: action buttons sit on the same row as the server cards / folder chips. */
+@media(min-width:1100px){
+  .workspace-content>section.page.compact-actions{position:relative}
+  .workspace-content>section.page.compact-actions>.panel-title{position:absolute;top:0;right:0;z-index:3}
+}
+/* Waiting List: 1.2x wider popup; server select sized to its content, not the full cell. */
+.modal.waiting-modal{width:min(1056px,96vw)}
+.waiting-modal .waiting-group select{width:auto;min-width:110px}
+/* Note popup: same width as Waiting List; long aeromap case names wrap. */
+.modal.note-modal{width:min(1056px,96vw)}
+.note-modal h2{overflow-wrap:anywhere}
+.note-modal textarea{width:100%;box-sizing:border-box}

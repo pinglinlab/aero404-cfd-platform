@@ -7,6 +7,11 @@
   <link rel="icon" href="/static/img/favicon.png">
   <link rel="stylesheet" href="/static/css/style.css">
   <link rel="stylesheet" href="/static/css/liquid-platform.css?v=dock5">
+  <link rel="stylesheet" href="/static/css/compact-header.css?v=h3">
+  <link rel="stylesheet" href="/static/css/gallery-admin.css?v=g1">
+  <link rel="stylesheet" href="/static/css/aeromap.css?v=am4">
+  <style>.table-filter{display:flex;flex-direction:row;align-items:center;gap:.3rem;white-space:nowrap}.table-filter select{width:auto;min-width:80px}</style>
+  <link rel="stylesheet" href="/static/css/diff.css?v=diff2">
 
   <!-- Register this as early as possible: script load-error events don't
        bubble, so this capture-phase listener must be registered before any
@@ -37,8 +42,11 @@
   <script defer src="/static/vendor/plotly.min.js"></script>
   <script defer src="/static/vendor/three.min.js"></script>
   <script defer src="/static/vendor/STLLoader.js"></script>
-  <script defer src="/static/js/app.js?v=perf1"></script>
-  <script defer src="/static/js/liquid-platform.js?v=perf6"></script>
+  <script defer src="/static/js/app.js?v=move1"></script>
+  <script defer src="/static/js/liquid-platform.js?v=gallery1"></script>
+  <script defer src="/static/js/table-tools.js?v=tt1"></script>
+  <script defer src="/static/js/aeromap.js?v=am5"></script>
+  <script defer src="/static/js/diff.js?v=diff2"></script>
   <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
 <body x-data="platform()">
@@ -75,7 +83,7 @@
 
     <div class="titlebar">
       <img src="/static/img/favicon.png" alt="">
-      <span class="name">Aero404 CFD Platform</span>
+      <span class="name" x-text="({jobs:'Job Session',cases:'Case List',slices:'Slices',diff:'Diff',plots:'Plots','3d':'3D ? q-criterion.stl',gallery:'Gallery',settings:'Settings',about:'About'})[tab] || ((tabs.find(t => t.id === tab) || {}).label) || 'Aero404'">Aero404 CFD Platform</span>
       <span class="spacer"></span>
       <span class="session" x-text="user && `${user.name} · ${user.role}`"></span>
       <button type="button" @click="cycleGlassMode()" :aria-label="'Appearance: '+glassMode" x-text="glassMode"></button>
@@ -95,7 +103,7 @@
     <main class="page workspace-content">
 
       <!-- ---------------- Case List ---------------- -->
-      <section x-show="tab==='cases'" class="page" style="padding:0">
+      <section x-show="tab==='cases'" class="page compact-actions" style="padding:0">
         <div class="panel-title">
           <h2>Case List</h2>
           <div class="actions">
@@ -108,7 +116,7 @@
 
         <div class="toolbar">
           <div class="chips">
-            <template x-for="f in ['Straight','Yaw','Cornering']" :key="f">
+            <template x-for="f in ['Straight','Yaw','Cornering','Aeromap']" :key="f">
               <span class="chip" :class="{active: caseFolderFilter===f}" @click="caseFolderFilter=f" x-text="f"></span>
             </template>
           </div>
@@ -121,6 +129,8 @@
                 <th class="checkbox-col"></th>
                 <th @click="sortBy('name')">Case Name <span class="arrow" x-text="sortArrow('name')"></span></th>
                 <th @click="sortBy('folder')">Type <span class="arrow" x-text="sortArrow('folder')"></span></th>
+                <th @click="sortBy('by')">By <span class="arrow" x-text="sortArrow('by')"></span></th>
+                <th @click="sortBy('status')">Status <span class="arrow" x-text="sortArrow('status')"></span></th>
                 <template x-for="key in resultKeys" :key="key">
                   <th @click="sortBy(key)" x-text="humanizeKey(key)"></th>
                 </template>
@@ -139,12 +149,14 @@
                     <span class="badge sub" x-show="caseKey(c)===subCase">SUB</span>
                   </td>
                   <td x-text="c.folder"></td>
+                  <td x-text="caseBy(c) || '—'"></td>
+                  <td><span class="status-chip" x-show="caseStatus(c)" :class="caseStatus(c).toLowerCase()" x-text="caseStatus(c)"></span><span x-show="!caseStatus(c)">—</span></td>
                   <template x-for="key in resultKeys" :key="key">
                     <td x-text="formatResultValue(c.result[key])"></td>
                   </template>
                 </tr>
               </template>
-              <tr x-show="filteredCases().length===0"><td :colspan="3+resultKeys.length" style="text-align:center;color:var(--text-muted);padding:2rem">No cases found in this folder</td></tr>
+              <tr x-show="filteredCases().length===0"><td :colspan="5+resultKeys.length" style="text-align:center;color:var(--text-muted);padding:2rem">No cases found in this folder</td></tr>
             </tbody>
           </table>
         </div>
@@ -153,15 +165,56 @@
           <button class="primary" :disabled="!selected.length" @click="loadAsMain()">📌 Load as Main</button>
           <button :disabled="!selected.length" @click="loadAsSub()">Load as Sub</button>
           <button :disabled="!subCase" @click="subCase=''">✕ Clear Sub</button>
+          <button :disabled="!filteredCases().length" @click="toggleSelectAll()"
+                  x-text="allFilteredSelected() ? '☐ Deselect All' : `☑ Select All (${filteredCases().length})`"></button>
+          <button :disabled="!selected.length" @click="exportSelectedCases()" title="Download the selected cases as an Excel file">⬇ Export Excel</button>
           <button @click="loadCases()">↻ Refresh</button>
         </div>
         <div class="status-bar">
           <span>Found <b x-text="filteredCases().length"></b> cases</span>
           <span x-show="selected.length">Selected <b x-text="selected.length"></b></span>
+          <span class="spacer" style="flex:1"></span>
+          <label class="table-filter">Status
+            <select x-model="caseStatusFilter">
+              <option value="all">All</option><option value="DONE">DONE</option><option value="FAILED">FAILED</option>
+              <option value="SOLVING">SOLVING</option><option value="WAITING">WAITING</option>
+            </select>
+          </label>
+          <label class="table-filter">By
+            <select x-model="caseByFilter">
+              <option value="all">All</option>
+              <template x-for="u in caseFilterUsers()" :key="u"><option :value="u" x-text="u"></option></template>
+            </select>
+          </label>
         </div>
       </section>
 
       <!-- ---------------- Slices ---------------- -->
+      <section x-show="tab==='diff'" x-cloak class="page diff-page" x-data="diffPane()"
+        x-init="$watch('[mainCase, subCase, tab, user]', ([a,b,t,u]) => context(a,b,t==='diff',!!u))">
+        <div class="diff-controls">
+          <div><strong>Diff</strong><br><small>y_direction · Estimated ΔCp from PNG colors (Sub − Main)</small></div>
+          <span class="readonly-note" x-text="`Main: ${caseLabel(mainCase) || '—'} / Sub: ${caseLabel(subCase) || '—'}`"></span>
+          <label>Slice <select x-model="file" :disabled="busy || loading || !files.length" @change="remember()">
+            <option value="" x-show="!files.length">No shared slice</option>
+            <template x-for="name in files" :key="name"><option :value="name" x-text="name"></option></template>
+          </select></label>
+          <label>Color min <input type="number" min="-6" max="0" step="any" x-model="low" @change="remember()" :disabled="busy"></label>
+          <label>Color max <input type="number" min="0" max="6" step="any" x-model="high" @change="remember()" :disabled="busy"></label>
+          <button type="button" @click="generate()" :disabled="busy || loading || !valid() || settingsKey()===resultKey" x-text="busy ? 'Generating…' : 'Generate'"></button>
+        </div>
+        <p class="diff-note" role="status" x-text="note || (url && settingsKey()!==resultKey ? 'Settings changed. Generate to replace the displayed result.' : files.length && !valid() ? 'Set a negative minimum and positive maximum within −6 to +6.' : '')"></p>
+        <small>Use matching camera and slice settings. White: |estimated ΔCp| &lt; 0.05 or not compared. Colors saturate at the selected limits.</small>
+        <template x-if="url"><figure class="diff-result">
+          <button class="diff-preview" type="button" aria-label="Enlarge result" @click="zoomed=false; $refs.diffZoom.showModal(); zoomOpen=true"><img :src="url" :alt="'Image color difference: '+label"></button>
+          <figcaption><span x-text="label"></span><div class="diff-scale" :style="{'--zero':scaleZero()+'%'}"><div class="diff-ramp"><i></i><i></i></div><div class="diff-ticks"><span x-text="'≤ '+resultRange[0]"></span><span>0</span><span x-text="'≥ +'+resultRange[1]"></span></div></div><span>Click image to enlarge · expires after 10 min</span></figcaption>
+        </figure></template>
+        <dialog class="diff-zoom" x-ref="diffZoom" @close="zoomOpen=false">
+          <div class="diff-zoom-actions"><button type="button" @click="zoomed=!zoomed" x-text="zoomed ? 'Fit window' : 'Actual size'"></button><button type="button" @click="$refs.diffZoom.close()">Close</button></div>
+          <template x-if="url && zoomOpen"><div class="diff-zoom-body" :class="{'actual':zoomed}"><img :src="url" :alt="label"></div></template>
+        </dialog>
+      </section>
+
       <section x-show="tab==='slices'" class="page slices-page" style="padding:0">
         <div class="panel-title wrap-title">
           <h2>Slices</h2>
@@ -366,7 +419,7 @@
       </section>
 
       <!-- ---------------- Job Session ---------------- -->
-      <section x-show="tab==='jobs'" class="page" style="padding:0">
+      <section x-show="tab==='jobs'" class="page compact-actions" style="padding:0">
         <div class="panel-title">
           <h2>Job Session</h2>
           <div class="actions">
@@ -419,19 +472,31 @@
                   <td x-text="formatRuntime(j.runtime_seconds)"></td>
                   <td style="white-space:nowrap">
                     <button class="icon-btn quiet" x-show="j.status!=='WAITING'" @click="openLog(j)" title="View workflow.log">📄</button> <!-- LOGKILL_PATCH -->
-                    <button class="danger" x-show="user?.role==='admin' && j.status==='SOLVING'" @click="killJob(j.id)">Kill</button>
-                    <button class="icon-btn quiet" x-show="user?.role==='admin' && (j.status==='DONE' || j.status==='FAILED')"
+                    <button class="danger" x-show="(user?.role==='admin' || (user?.role==='user' && j.added_by===user?.name)) && j.status==='SOLVING'" @click="killJob(j.id)">Kill</button>
+                    <button class="icon-btn quiet" x-show="(user?.role==='admin' || (user?.role==='user' && j.added_by===user?.name)) && (j.status==='DONE' || j.status==='FAILED')"
                             @click="deleteJobRecord(j.id)" title="Permanently delete this record">🗑️</button>
                   </td>
                 </tr>
               </template>
-              <tr x-show="jobs.length===0"><td colspan="13" style="text-align:center;color:var(--text-muted);padding:2rem">No jobs yet</td></tr>
+              <tr x-show="jobsFiltered().length===0"><td colspan="13" style="text-align:center;color:var(--text-muted);padding:2rem" x-text="jobs.length ? 'No jobs match the filter' : 'No jobs yet'"></td></tr>
             </tbody>
           </table>
         </div>
         <div class="status-bar">
-          <span>Total <b x-text="jobs.length"></b> job(s)</span>
+          <span>Total <b x-text="jobsFiltered().length"></b> job(s)<span x-show="jobFilterActive()" x-text="` of ${jobs.length}`"></span></span>
           <span class="spacer" style="flex:1"></span>
+          <label class="table-filter">Status
+            <select x-model="jobStatusFilter" @change="jobFilterChanged()">
+              <option value="all">All</option><option value="DONE">DONE</option><option value="FAILED">FAILED</option>
+              <option value="SOLVING">SOLVING</option><option value="WAITING">WAITING</option>
+            </select>
+          </label>
+          <label class="table-filter">By
+            <select x-model="jobByFilter" @change="jobFilterChanged()">
+              <option value="all">All</option>
+              <template x-for="u in jobFilterUsers()" :key="u"><option :value="u" x-text="u"></option></template>
+            </select>
+          </label>
           <label style="display:flex;align-items:center;gap:0.3rem">
             Per page:
             <select style="width:auto;min-width:70px" :value="jobPageSize" @change="changeJobPageSize($event.target.value)">
@@ -468,7 +533,7 @@
           <table>
             <thead><tr><th>Time</th><th>Name</th><th>IP</th><th>Result</th></tr></thead>
             <tbody>
-              <template x-for="e in loginLog" :key="e.time+e.ip+e.name">
+              <template x-for="(e, i) in loginLog" :key="i">
                 <tr>
                   <td x-text="e.time"></td>
                   <td x-text="e.name"></td>
@@ -480,6 +545,29 @@
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section x-show="tab==='aeromap'" x-cloak class="page aeromap-page" style="padding:0"
+               x-init="$watch('amPlot', () => drawAeromap())">
+        <div class="panel-title">
+          <h2>Aeromap</h2>
+          <div class="actions"><button @click="loadCases()">↻ Refresh</button></div>
+        </div>
+        <div class="aeromap-body">
+        <div id="aeromap-plot" class="aeromap-plot"></div>
+        <div class="am-controls">
+          <label>Aeromap <select x-model="amPlot.prefix"><option value="all">All</option>
+            <template x-for="p in amPrefixes()" :key="p"><option :value="p" x-text="p"></option></template></select></label>
+          <label>Family <select x-model="amPlot.fam"><option value="s">s · Straight + Yaw</option><option value="c">c · Cornering</option></select></label>
+          <label>Plot <select x-model="amPlot.mode"><option value="2d">2D (x, y)</option><option value="3d">3D (x, y, color)</option></select></label>
+          <label>X <select x-model="amPlot.x"><template x-for="v in amVariables()" :key="v.id"><option :value="v.id" x-text="v.label" :selected="v.id===amPlot.x"></option></template></select></label>
+          <label>Y <select x-model="amPlot.y"><template x-for="v in amVariables()" :key="v.id"><option :value="v.id" x-text="v.label" :selected="v.id===amPlot.y"></option></template></select></label>
+          <label x-show="amPlot.mode==='3d'">Color <select x-model="amPlot.c"><template x-for="v in amVariables()" :key="v.id"><option :value="v.id" x-text="v.label" :selected="v.id===amPlot.c"></option></template></select></label>
+          <label class="am-check"><input type="checkbox" x-model="amPlot.doneOnly"> DONE only</label>
+          <span class="readonly-note" x-text="`${amRows().length} case(s)`"></span>
+        </div>
+        </div>
+        <p class="readonly-note">Straight runs a half car: its CLA and downforce are shown ×2 (full car) here; Result.dat is unchanged. FRH / RRH: static ride height at both axles rotated by pitch about the pitch centre (y = 0.05 m, mid-wheelbase; wheelbase 1.535 m; positive pitch raises the front).</p>
       </section>
 
       <section x-show="tab==='gallery'" class="page gallery-page" style="padding:0" x-cloak>
@@ -499,11 +587,11 @@
         </div>
         <h3>Your backgrounds</h3>
         <div class="wallpaper-grid">
-          <template x-for="photo in glassPhotos" :key="photo.id"><button class="wallpaper-card" @click="chooseGlassPhoto(photo.id)" :disabled="user?.role!=='admin'" :aria-pressed="glassPhoto===photo.id"><span :style="{backgroundImage: 'url('+JSON.stringify(photo.url)+')'}"></span><b x-text="photo.name"></b></button></template>
-          <button class="upload-card" x-show="user?.role==='admin'" :disabled="glassUploadBusy" @click="$refs.glassPhotoInput.click()" x-text="glassUploadBusy?'Uploading…':'＋ Choose a photo'"></button>
+          <template x-for="photo in glassPhotos" :key="photo.id"><div class="wallpaper-item"><button class="wallpaper-card" @click="chooseGlassPhoto(photo.id)" :disabled="!canEditGallery()" :aria-pressed="glassPhoto===photo.id"><span :style="{backgroundImage: 'url('+JSON.stringify(photo.url)+')'}"></span><b x-text="photo.name"></b></button><button type="button" class="wallpaper-delete" x-show="user?.role==='admin' && photo.id!=='alpine'" @click="deleteGlassPhoto(photo)" :aria-label="'Delete '+photo.name" title="Delete for everyone">✕</button></div></template>
+          <button class="upload-card" x-show="canEditGallery()" :disabled="glassUploadBusy" @click="$refs.glassPhotoInput.click()" x-text="glassUploadBusy?'Uploading…':'＋ Choose a photo'"></button>
         </div>
         <input hidden type="file" x-ref="glassPhotoInput" accept="image/jpeg,image/png,image/webp" @change="importGlassPhoto($event)">
-        <p class="readonly-note">Shared photos are saved in the platform data/wallpapers directory. Admins can upload or change the background for everyone. Appearance controls remain personal.</p>
+        <p class="readonly-note">Shared photos are saved in the platform data/wallpapers directory. Users can upload or change the background for everyone; admins can also delete photos. Appearance controls remain personal.</p>
         <p class="error" role="alert" x-show="galleryError" x-text="galleryError"></p>
       </section>
 
@@ -512,12 +600,13 @@
         <div class="about-card">
           <img src="/static/img/favicon.png">
           <h2>Aero404 CFD Platform</h2>
-          <p class="version-badge">Version 1.0</p>
+          <p class="version-badge">Version 1.3</p>
           <p>Web-based STAR-CCM+ job queue and CFD result viewer.</p>
           <p>FastAPI · Alpine.js · Plotly.js · three.js</p>
           <hr>
           <p><b>Contributor</b>: Ping Lin</p>
-          <p><b>GitHub</b>: <a href="https://github.com/rping0310" target="_blank" rel="noopener">github.com/rping0310</a></p>
+          <p><b>Repository</b>: <a href="https://github.com/pinglinlab/aero404-cfd-platform" target="_blank" rel="noopener">pinglinlab/aero404-cfd-platform</a></p>
+          <p><b>Release notes</b>: <a href="https://github.com/pinglinlab/aero404-cfd-platform/releases/tag/v1.3" target="_blank" rel="noopener">v1.3</a></p>
           <p class="readonly-note">Copyright © 2026 Ping Lin · Non-Commercial Use Only</p>
         </div>
       </section>
@@ -530,16 +619,24 @@
     <form class="modal add-case-modal" @submit.prevent="createJob()">
       <div class="panel-title">
         <h2>Add Case</h2>
+        <label class="am-toggle"><input type="checkbox" x-model="am.enabled"> Aeromap (attitude sweep)</label>
         <button type="button" class="quiet" @click="addOpen=false">✕</button>
       </div>
       <div class="form-grid">
-        <label>Case Name <input x-model="newJob.case_name" required></label>
-        <label>Simulation Type
+        <label><span x-text="am.enabled ? 'Name prefix (e.g. CASE_200)' : 'Case Name'"></span> <input x-model="newJob.case_name" required></label>
+        <label x-show="!am.enabled">Simulation Type
           <select x-model.number="newJob.simulation_type">
             <option value="1">Straight</option>
             <option value="2">Yaw</option>
             <option value="3">Cornering</option>
           </select>
+        </label>
+        <label x-show="am.enabled">Simulation Type
+          <select x-model.number="am.type" :disabled="!amTilted()" x-show="amTilted()">
+            <option value="3">Cornering</option>
+            <option value="2">Yaw</option>
+          </select>
+          <select disabled x-show="!amTilted()"><option>Straight (no roll / yaw)</option></select>
         </label>
         <label>Server
           <select x-model="newJob.server_name">
@@ -566,7 +663,7 @@
         </label>
       </div>
       <h3>Case Parameters</h3>
-      <div class="param-grid">
+      <div class="param-grid" x-show="!am.enabled">
         <template x-for="(value,key) in newJob.parameters" :key="key">
           <label>
             <span x-text="key"></span>
@@ -574,20 +671,67 @@
           </label>
         </template>
       </div>
-      <label x-show="user?.role==='admin'" style="display:flex;align-items:center;gap:0.4rem;flex-direction:row">
-        <input type="checkbox" x-model="newJob.force" style="width:auto"> Overwrite existing case
-      </label>
+      <div class="am-grid" x-show="am.enabled">
+        <div class="am-head"><span></span><span>From</span><span>To</span><span>Cases</span><span>Values</span></div>
+        <template x-for="s in amSweepDefs()" :key="s.key">
+          <div class="am-row">
+            <span class="am-name"><b x-text="s.label"></b> <small x-text="s.unit"></small></span>
+            <input type="number" step="any" x-model.number="am.sweep[s.key].from" :aria-label="s.label + ' from'">
+            <input type="number" step="any" x-model.number="am.sweep[s.key].to" :aria-label="s.label + ' to'">
+            <input type="number" min="1" step="1" :aria-label="s.label + ' number of cases'"
+                   :value="amLocked(s.key) ? 1 : am.sweep[s.key].count" :disabled="amLocked(s.key)"
+                   @input="am.sweep[s.key].count = $event.target.value">
+            <span class="am-values" x-text="amInvalid() ? '' : amValues(s.key).join(', ')"></span>
+          </div>
+        </template>
+        <div class="am-others">
+          <template x-for="key in amOtherParams()" :key="key">
+            <label><span x-text="key"></span><input x-model="newJob.parameters[key]"></label>
+          </template>
+        </div>
+        <p class="readonly-note am-note">Rounded to 2 decimals · ride height in mm (saved in m) · folder Aeromap ·
+          names <b x-text="(newJob.case_name || 'PREFIX') + (amSimType()===3 ? 'c' : 's') + '_pitch…'"></b> ·
+          <b x-text="amTotal()"></b> point(s). Existing cases are skipped unless Overwrite is ticked.</p>
+      </div>
       <p class="error" x-text="error"></p>
-      <div class="modal-actions">
+      <div class="modal-actions am-actions">
+        <label class="am-overwrite" x-show="user?.role==='admin' || user?.role==='user'">
+          <input type="checkbox" x-model="newJob.force">
+          <span x-text="am.enabled ? 'Overwrite existing aeromap cases (any owner)' : 'Overwrite existing case (your own cases only)'"></span>
+        </label>
+        <button type="button" x-show="am.enabled" @click="amApply()" :disabled="am.checking" x-text="am.checking ? 'Checking…' : 'Apply'">Apply</button>
         <button type="button" class="quiet" @click="addOpen=false">Cancel</button>
-        <button class="primary" type="submit">Submit</button>
+        <button class="primary" type="submit" :disabled="am.enabled && (!amReady() || am.busy)"
+                x-text="am.busy ? 'Creating…' : 'Submit'">Submit</button>
+      </div>
+      <div class="am-preview" x-show="am.previewOpen" x-cloak @click.self="am.previewOpen=false" @keydown.escape.stop="am.previewOpen=false">
+        <div class="am-preview-card" role="dialog" aria-label="Aeromap cases">
+          <div class="panel-title"><h2 x-text="`${amToRun()} case(s) to run`"></h2>
+            <button type="button" class="quiet" @click="am.previewOpen=false">✕</button></div>
+          <p class="am-warning" x-show="amToRun() > 25" x-text="`Warning: ${amToRun()} cases will be created and queued on ${newJob.server_name}. Check the list before submitting.`"></p>
+          <p class="readonly-note">Type: <b x-text="({1:'Straight',2:'Yaw',3:'Cornering'})[amSimType()]"></b> · Server: <b x-text="newJob.server_name"></b> ·
+            Folder: <b>Aeromap</b> · <b x-text="am.points.length - amToRun()"></b> overlapping case(s) skipped</p>
+          <div class="table-wrap am-table">
+            <table>
+              <thead><tr><th>#</th><th>Case name</th><th>Pitch (°)</th><th>Roll (°)</th><th>Yaw (°)</th><th>RH (mm)</th><th>V (m/s)</th><th>Status</th></tr></thead>
+              <tbody>
+                <template x-for="(p,i) in am.points" :key="p.case_name">
+                  <tr :class="{'am-skip': p.action==='skip'}"><td x-text="i+1"></td><td x-text="p.case_name"></td><td x-text="p.pitch"></td><td x-text="p.roll"></td>
+                      <td x-text="p.yaw"></td><td x-text="p.rh_mm"></td><td x-text="p.v"></td>
+                      <td x-text="p.action==='create' ? 'New' : p.reason"></td></tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <div class="modal-actions"><button type="button" class="primary" @click="am.previewOpen=false">OK</button></div>
+        </div>
       </div>
     </form>
   </div>
 
   <!-- ================= Waiting List Modal ================= -->
   <div class="modal-backdrop" x-show="waitingOpen" x-cloak @keydown.escape.window="waitingOpen=false" @click.self="waitingOpen=false">
-    <div class="modal">
+    <div class="modal waiting-modal">
       <div class="panel-title">
         <h2>Waiting List</h2>
         <button type="button" class="quiet" @click="waitingOpen=false">✕</button>
@@ -611,8 +755,14 @@
                     <td x-text="j.added_by"></td>
                     <td x-text="formatDate(j.created_at)"></td>
                     <td>
+                      <select x-show="user?.role==='admin'" aria-label="Move to server" title="Move to another server"
+                              @change="moveJob(j, $event.target.value)">
+                        <template x-for="s in servers" :key="s.name">
+                          <option :value="s.name" :selected="s.name===j.server_name" x-text="s.name"></option>
+                        </template>
+                      </select>
                       <button x-show="user?.role==='admin' && i>0" @click="jumpQueue(j)">⬆ Jump Queue</button>
-                      <button x-show="user?.role==='admin'" @click="deleteJobRecord(j.id)">🗑️ Delete</button>
+                      <button x-show="user?.role==='admin' || (user?.role==='user' && j.added_by===user?.name)" @click="deleteJobRecord(j.id)">🗑️ Delete</button>
                     </td>
                   </tr>
                 </template>
@@ -634,7 +784,7 @@
 
   <!-- ================= Note Modal ================= -->
   <div class="modal-backdrop" x-show="noteModalOpen" x-cloak @keydown.escape.window="noteModalOpen=false" @click.self="noteModalOpen=false">
-    <div class="modal" style="width:min(560px,96vw)">
+    <div class="modal note-modal">
       <div class="panel-title">
         <h2>Note · <span x-text="noteModalJob?.case_name"></span></h2>
         <button type="button" class="quiet" @click="noteModalOpen=false">✕</button>

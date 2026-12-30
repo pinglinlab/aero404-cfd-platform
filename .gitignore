@@ -21,3 +21,7 @@ __pycache__/
 node_modules/
 playwright-report/
 test-results/
+
+# compiled Diff engine (build it yourself, see README)
+*.so
+*.dll

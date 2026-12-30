@@ -17,7 +17,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel
 
 from ..config import settings
-from ..dependencies import current_user, admin_user
+from ..dependencies import current_user, admin_user, job_editor_user
 
 router = APIRouter(prefix='/api/gallery', tags=['gallery'])
 _lock = threading.RLock()
@@ -71,7 +71,7 @@ class Selection(BaseModel):
 
 
 @router.put('/selection')
-def select_photo(body: Selection, user=Depends(admin_user)):
+def select_photo(body: Selection, user=Depends(job_editor_user)):
     with _lock:
         data = _read()
         if body.id not in {'alpine', *[p['id'] for p in data['photos']]}:
@@ -82,7 +82,7 @@ def select_photo(body: Selection, user=Depends(admin_user)):
 
 
 @router.post('/photos', status_code=201)
-def upload_photo(file: UploadFile = File(...), user=Depends(admin_user)):
+def upload_photo(file: UploadFile = File(...), user=Depends(job_editor_user)):
     if file.content_type not in {'image/jpeg', 'image/png', 'image/webp'}:
         raise HTTPException(415, 'Choose a JPG, PNG or WebP photo')
     payload = file.file.read(MAX_BYTES + 1)
@@ -119,6 +119,23 @@ def upload_photo(file: UploadFile = File(...), user=Depends(admin_user)):
         except OSError as exc:
             path.unlink(missing_ok=True)
             raise HTTPException(500, 'Cannot save photo; check server storage permissions and free space') from exc
+        return _response(data)
+
+
+@router.delete('/photos/{identity}')
+def delete_photo(identity: str, user=Depends(admin_user)):
+    """Admin only. The built-in Alpine lake photo cannot be deleted."""
+    if not re.fullmatch(r'[0-9a-f]{32}', identity):
+        raise HTTPException(404, 'Wallpaper not found')
+    with _lock:
+        data = _read()
+        if identity not in {p['id'] for p in data['photos']}:
+            raise HTTPException(404, 'Wallpaper not found')
+        data['photos'] = [p for p in data['photos'] if p['id'] != identity]
+        if data['selected'] == identity:
+            data['selected'] = 'alpine'
+        _write(data)
+        (_directory() / f'{identity}.jpg').unlink(missing_ok=True)
         return _response(data)
 
 

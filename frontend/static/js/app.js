@@ -559,6 +559,17 @@ function platform() {
       return groups;
     },
 
+    async moveJob(job, serverName) {
+      if (!serverName || serverName === job.server_name) return;
+      try {
+        await this.api(`/api/jobs/${job.id}/server`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ server_name: serverName }),
+        });
+      } catch (e) { /* already started or not movable: the refresh below shows the real state */ }
+      await this.refreshJobs();
+    },
+
     async jumpQueue(job) {
       const groups = this.waitingByServer();
       const ids = (groups[job.server_name] || []).map((j) => j.id);

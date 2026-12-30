@@ -18,7 +18,7 @@ template_folder_name: template_CFD
 entry_macro: gui_run.java
 
 # Which uploaded geometry file names are accepted (regular expression)
-uploaded_file_pattern: TH1[123]_\d+\.x_t
+uploaded_file_pattern: CASE_\d+\.x_t
 uploaded_file_display_name: Wing/Diffuser Package (CASE_XXX.x_t)
 max_upload_size_mb: 500
 

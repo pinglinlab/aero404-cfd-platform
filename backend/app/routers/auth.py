@@ -1,4 +1,4 @@
-import json, time
+import ipaddress, json, threading, time
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
@@ -9,15 +9,36 @@ from ..session import Session, sessions
 
 router = APIRouter(prefix="/api", tags=["auth"])
 LOGIN_LOG_PATH = DATA_DIR / "login_log.jsonl"
-_WINDOW, _MAX = 300, 5
-_failed: dict[str, list[float]] = {}
+_WINDOW, _MAX = 300, 5            # per account: 5 failures within 5 minutes -> locked for the rest of the window
+_failed: dict[str, list[float]] = {}  # account key -> recent failure timestamps
+_failed_lock = threading.Lock()
+_PROXIES = {"127.0.0.1", "::1"}       # nginx on this machine; only it may supply X-Real-IP
 
 class LoginBody(BaseModel):
     name: str
     password: str
 
 def _ip(r: Request) -> str:
-    return r.client.host if r.client else "unknown"
+    """Real client address. Trust X-Real-IP only when the request comes from local nginx."""
+    peer = r.client.host if r.client else "unknown"
+    if peer in _PROXIES:
+        forwarded = (r.headers.get("x-real-ip") or "").strip()
+        try:
+            return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            pass
+    return peer
+
+
+def _account_key(name: str) -> str:
+    return name.strip().lower()[:128]
+
+
+def _recent_failures(key: str, now: float) -> list[float]:
+    """Caller holds _failed_lock. Also drops expired entries so the dict cannot grow without bound."""
+    for k in [k for k, ts in _failed.items() if not ts or now - ts[-1] >= _WINDOW]:
+        _failed.pop(k, None)
+    return [t for t in _failed.get(key, []) if now - t < _WINDOW]
 
 def _log(name: str, ip: str, ok: bool) -> None:
     e = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "name": name, "ip": ip, "ok": ok}
@@ -27,16 +48,19 @@ def _log(name: str, ip: str, ok: bool) -> None:
 @router.post("/login")
 def login(body: LoginBody, request: Request, response: Response):
     ip = _ip(request)
+    key = _account_key(body.name)
     now = time.time()
-    attempts = [t for t in _failed.get(ip, []) if now - t < _WINDOW]
-    if len(attempts) >= _MAX:
-        raise HTTPException(429, "Too many failed attempts, try again later")
+    with _failed_lock:
+        if len(_recent_failures(key, now)) >= _MAX:
+            raise HTTPException(429, "Too many failed attempts for this account, try again in a few minutes")
     result = authenticate(body.name, body.password)
     if not result.ok:
-        attempts.append(now); _failed[ip] = attempts
+        with _failed_lock:
+            _failed[key] = _recent_failures(key, now) + [now]
         _log(body.name, ip, False)
         raise HTTPException(401, result.error)
-    _failed.pop(ip, None)
+    with _failed_lock:
+        _failed.pop(key, None)
     _log(result.name, ip, True)
     token = sessions.create(result.name, result.role)
     # secure=True 要等 HTTPS 設好才能開，不然 http 下瀏覽器會整個丟掉這個 cookie 導致登入失敗

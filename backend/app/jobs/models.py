@@ -45,6 +45,7 @@ class Job:
     error_message: Optional[str] = None
     simulation_type: Optional[int] = None   # 1/2/3，給 Job Session 的 Type 欄位用
     note: Optional[str] = None              # 使用者可自由填寫、事後也可編輯的備註
+    folder: Optional[str] = None            # 非 None 時（例如 Aeromap）case 放在這個資料夾，而不是類型資料夾
 
     def to_dict(self) -> dict:
         d = asdict(self)

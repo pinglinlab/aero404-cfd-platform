@@ -355,10 +355,10 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(r.status_code, 403, "user 一樣不該能看 servers 設定（只有 admin 能）")
         print("  ✅ user 被正確擋下查看 servers 設定")
 
-        # 收尾要切回 admin 才能 kill（順便驗證：user 自己也不能 kill 自己建的 job）
+        # user 可以 kill 自己建的 job（不是執行中則回 409）；別人建的 job 回 403，見 test_restart_ownership
         r = c.delete(f"/api/jobs/{job_id}")
-        self.assertEqual(r.status_code, 403, "user 不應該能 kill job（只有 admin 能）")
-        print("  ✅ user 被正確擋下 kill job")
+        self.assertIn(r.status_code, (200, 409), "user 應該能 kill 自己建立的 job（已非執行中則 409）")
+        print("  ✅ user 對自己建的 job 的 kill 不被權限擋下")
         c.post("/api/login", json={"name": "admin", "password": "changeme"})
         c.delete(f"/api/jobs/{job_id}")
 

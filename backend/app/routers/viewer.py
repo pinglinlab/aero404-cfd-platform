@@ -32,6 +32,7 @@ def _case(case_name: str) -> Path:
         raise HTTPException(400, "Invalid case name")
     root = _root()
     folders = [str(f) for f in settings.get_app_settings().get("simulation_type_folders", {}).values()]
+    folders.append(aeromap_folder())
     if folder is not None:
         if folder not in folders:
             raise HTTPException(400, "Invalid simulation folder")
@@ -41,6 +42,10 @@ def _case(case_name: str) -> Path:
         if path.parent.parent == root and path.is_dir():
             return path
     raise HTTPException(404, f"Case not found: {case_name}")
+
+
+def aeromap_folder() -> str:
+    return str(settings.get_app_settings().get("aeromap_folder", "Aeromap"))
 
 
 def _parse_key_value(path: Path) -> dict[str, str]:
@@ -61,17 +66,27 @@ def _child(base: Path, name: str) -> Path:
 def cases(user: Session = Depends(current_user)):
     root = _root()
     output = []
-    for sim_type, folder in settings.get_app_settings().get("simulation_type_folders", {}).items():
-        parent = root / str(folder)
+    app = settings.get_app_settings()
+    template = app.get("template_folder_name")
+    sources = [(int(t), str(f)) for t, f in app.get("simulation_type_folders", {}).items()]
+    sources.append((None, aeromap_folder()))
+    for sim_type, folder in sources:
+        parent = root / folder
         if not parent.is_dir():
             continue
-        template = settings.get_app_settings().get("template_folder_name")
         for path in sorted(p for p in parent.iterdir() if p.is_dir() and p.name != template):
-            output.append({
-                "name": path.name, "simulation_type": int(sim_type), "folder": str(folder),
-                "result": _parse_key_value(path / "Result.dat"),
-                "modified_at": path.stat().st_mtime,
-            })
+            if sim_type is None and not (path / "case_parameter.dat").is_file():
+                continue  # Aeromap folder also holds non-case folders (e.g. geometry_compareson)
+            entry = {"name": path.name, "simulation_type": sim_type, "folder": folder,
+                     "result": _parse_key_value(path / "Result.dat"), "modified_at": path.stat().st_mtime}
+            if sim_type is None:  # Aeromap: physical type and sweep values come from case_parameter.dat
+                params = _parse_key_value(path / "case_parameter.dat")
+                entry["parameters"] = params
+                try:
+                    entry["simulation_type"] = int(float(params.get("simulation_type", "")))
+                except ValueError:
+                    pass
+            output.append(entry)
     return output
 
 
